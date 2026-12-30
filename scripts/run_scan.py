@@ -20,6 +20,7 @@ import datetime as _dt
 import random
 import sys
 import time
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -161,6 +162,43 @@ def _run_groups(ctx, refs: list[str], args, *, trigger: str = "cli") -> int:
     return 0 if errors == 0 else 3
 
 
+def _run_groups_browser(refs: list[str], args, *, trigger: str = "cli") -> int:
+    """CLI group scan dùng cùng browser feed scanner với hàng đợi pending."""
+    rng = _cli_range(args)
+    total_found = 0
+    total_new = 0
+    errors = 0
+    handled = 0
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, fb_group_id, slug FROM scan_groups WHERE fb_group_id = ANY(%s) OR slug = ANY(%s)",
+            (refs, refs),
+        ).fetchall()
+    by_ref = {str(row["fb_group_id"]): row for row in rows}
+    by_ref.update({str(row["slug"]): row for row in rows if row.get("slug")})
+
+    for ref in refs:
+        group = by_ref.get(str(ref))
+        if not group:
+            print(f"X bỏ qua {ref}: không có group trong DB", flush=True)
+            errors += 1
+            continue
+        req = {
+            "id": 0,
+            "group_id": group["id"],
+            "date_from": rng.start,
+            "date_to": rng.end,
+            "max_posts": args.max or 0,
+            "requested_by": trigger,
+        }
+        handled += 1
+        status = _run_group_browser(req, int(group["id"]), str(ref))
+        if status == "error":
+            errors += 1
+    print(f"\nTổng: {handled} group, lỗi {errors} group.")
+    return 0 if errors == 0 else 3
+
+
 # ------------------------------------------------------------------ pending
 def _cli_range(args) -> dtrange.DateRange:
     """Khoảng ngày từ cờ CLI (--year / --from / --to, hoặc --days N ngày gần nhất)."""
@@ -184,13 +222,72 @@ def _range_text(req: dict) -> str:
     return "toàn bộ" if not req.get("days") else f"{req['days']} ngày"
 
 
+def _run_group_browser(req: dict, gid: int, ref: str) -> str:
+    """Quét feed group bằng Chromium, không phụ thuộc fb_dtsg của GraphQL."""
+    rng = dtrange.DateRange(start=req.get("date_from"), end=req.get("date_to"))
+    print(
+        f"\n>>> Yêu cầu #{req['id']} — Group \"{ref}\" bằng browser: "
+        f"{_range_text(req)}, tối đa {req['max_posts'] or 'không giới hạn'} bài",
+        flush=True,
+    )
+    job_id = None
+    try:
+        with db.get_conn() as conn:
+            job_id = db.start_job(conn, gid, req.get("requested_by") or "browser-group")
+        crawl = browser_search.crawl_group(
+            ref,
+            rng=None if rng.empty else rng,
+            max_posts=req.get("max_posts") or 0,
+            scrolls=80,
+        )
+        in_range = [
+            hit for hit in crawl.hits
+            if not hit.posted_at or rng.empty or rng.contains(hit.posted_at)
+        ]
+        new_count = 0
+        with db.get_conn() as conn:
+            for hit in in_range:
+                row = browser_search.post_row(hit, keyword_id=None)
+                row["source_type"] = "group"
+                row["source_fb_id"] = row.get("source_fb_id") or str(ref)
+                row["source_url"] = row.get("source_url") or browser_search.group_url(ref)
+                _post_id, is_new = db.insert_browser_post(conn, gid, row)
+                new_count += int(is_new)
+            db.finish_job(
+                conn,
+                job_id,
+                status="error" if crawl.errors and not crawl.hits else "done",
+                found=len(crawl.hits),
+                new=new_count,
+                updated=max(0, len(in_range) - new_count),
+                error="; ".join(crawl.errors[:5])[:2000] if crawl.errors else None,
+            )
+        print(
+            f"  -> browser group: {len(crawl.hits)} bài, trong khoảng {len(in_range)}, "
+            f"mới {new_count}",
+            flush=True,
+        )
+        return "error" if crawl.errors and not crawl.hits else "done"
+    except Exception as exc:  # noqa: BLE001
+        if job_id is not None:
+            with db.get_conn() as conn:
+                db.finish_job(conn, job_id, status="error", error=f"{type(exc).__name__}: {exc}")
+        print(f"X group browser #{req['id']}: {type(exc).__name__}: {exc}", flush=True)
+        if config.DEBUG:
+            traceback.print_exc()
+        return "error"
+
+
 def _run_request(ctx, req: dict) -> str:
-    """Thực thi 1 yêu cầu trong scan_requests (ô tìm kiếm: group hoặc từ khóa)."""
+    """Thực thi 1 yêu cầu: group feed trực tiếp hoặc tìm kiếm theo từ khóa."""
     gid = req.get("group_id")
+    page_ref = req.get("page_ref")
     with db.get_conn() as conn:
         term = None
         kw_id = req.get("keyword_id")
-        if kw_id:
+        if page_ref:
+            term = page_ref
+        elif kw_id:
             kw_row = db.get_keyword(conn, req["keyword_id"])
             if not kw_row:
                 print(f"X yêu cầu #{req['id']}: không thấy từ khóa {req['keyword_id']}", flush=True)
@@ -203,9 +300,53 @@ def _run_request(ctx, req: dict) -> str:
                 return "error"
             term = grp_row["name"] or grp_row["fb_group_id"]
 
-    if ctx is None and not kw_id:
-        print(f"X yêu cầu #{req['id']}: quét feed group cần phiên GraphQL (thiếu cookies)", flush=True)
-        return "error"
+    if page_ref:
+        print(
+            f"\n>>> Yêu cầu #{req['id']} — Page \"{page_ref}\": {_range_text(req)}, "
+            f"tối đa {req['max_posts'] or 'không giới hạn'} bài",
+            flush=True,
+        )
+        res = search_scan.run_request(
+            ctx,
+            {
+                **req,
+                "_term": page_ref,
+                "page": page_ref,
+                "engine": "browser",
+                "resume": False,
+            },
+        )
+        return "error" if res["status"] == "error" else "done"
+
+    if not kw_id:
+        if False and ctx is None:
+            print(f"X yêu cầu #{req['id']}: quét feed group cần phiên GraphQL (thiếu cookies)", flush=True)
+            return "error"
+        with db.get_conn() as conn:
+            grp_row = db.get_group(conn, gid)
+        ref = (grp_row or {}).get("fb_group_id") or (grp_row or {}).get("slug")
+        if not ref:
+            print(f"X yêu cầu #{req['id']}: group không có fb_group_id/slug", flush=True)
+            return "error"
+        try:
+            return _run_group_browser(req, int(gid), str(ref))
+            group = fbctx.resolve_group(ctx, str(ref))
+            rng = dtrange.DateRange(start=req.get("date_from"), end=req.get("date_to"))
+            result = scanner.scan_group(
+                ctx,
+                group,
+                trigger=req.get("requested_by") or "api",
+                max_posts=req.get("max_posts") or 0,
+                date_range=None if rng.empty else rng,
+                reset_cursor=bool(req.get("reset_cursor")),
+                download_media=req.get("download_media"),
+            )
+            return "error" if result.errors else "done"
+        except Exception as exc:  # noqa: BLE001
+            print(f"X yêu cầu #{req['id']}: {type(exc).__name__}: {exc}", flush=True)
+            if config.DEBUG:
+                traceback.print_exc()
+            return "error"
 
     print(
         f"\n>>> Yêu cầu #{req['id']} — ô tìm kiếm \"{term}\": {_range_text(req)}, "
@@ -333,7 +474,18 @@ def run_pending(watch_sec: int = 0) -> int:
             continue
 
         handled += 1
-        status = _run_request(ctx, req)
+        # Một request lỗi không được phép làm chết worker/watch loop.  Đây là
+        # lớp bảo vệ cuối cùng cho cả lỗi từ thư viện Facebook lẫn lỗi code.
+        try:
+            status = _run_request(ctx, req)
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"X yêu cầu #{req['id']}: worker exception {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            if config.DEBUG:
+                traceback.print_exc()
+            status = "error"
         if status == "error":
             errors += 1
         with db.get_conn() as conn:
@@ -428,10 +580,7 @@ def main(argv=None) -> int:
         print("Không có group nào để quét. Chạy discover.py trước hoặc dùng --group.", file=sys.stderr)
         return 1
 
-    ctx = _ctx()
-    if ctx is None:
-        return 2
-    return _run_groups(ctx, refs, args)
+    return _run_groups_browser(refs, args)
 
 
 if __name__ == "__main__":

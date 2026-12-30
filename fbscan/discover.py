@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import time
@@ -268,6 +269,31 @@ def _ensure_logged_in(page, login_timeout: int) -> None:
     )
 
 
+def _sync_cookies_from_browser(ctx) -> int:
+    """Đồng bộ cookie Facebook của persistent profile sang file GraphQL dùng."""
+    cookies = [
+        cookie
+        for cookie in ctx.cookies(["https://www.facebook.com/"])
+        if "facebook.com" in str(cookie.get("domain", "")).lower()
+    ]
+    names = {cookie.get("name") for cookie in cookies}
+    if not {"c_user", "xs"}.issubset(names):
+        raise RuntimeError(
+            "Browser profile chưa có đủ cookie Facebook (c_user/xs); "
+            "chưa đồng bộ facebook_cookies.json."
+        )
+
+    target = config.COOKIES_FILE
+    temp = target.with_suffix(target.suffix + ".tmp")
+    temp.write_text(json.dumps(cookies, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(target)
+    # fb_dtsg và operation id phụ thuộc session/phiên bản Facebook. Không giữ
+    # cache cũ sau khi đổi session, nếu không GraphQL có thể trả payload rỗng.
+    config.STATE_FILE.unlink(missing_ok=True)
+    print(f"  OK: đã đồng bộ {len(cookies)} cookie vào {target.name}", flush=True)
+    return len(cookies)
+
+
 def discover_with_playwright(
     *,
     user_data_dir: Path,
@@ -316,6 +342,10 @@ def discover_with_playwright(
         time.sleep(2)
         if _needs_login(page):
             _ensure_logged_in(page, login_timeout)
+
+        # UI login dùng persistent Chromium profile, còn GraphQL worker đọc
+        # config.COOKIES_FILE. Đồng bộ ngay sau khi xác nhận session hợp lệ.
+        _sync_cookies_from_browser(ctx)
 
         last_height = -1
         same_for = 0
@@ -437,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", choices=["playwright", "manual"], default="playwright")
     ap.add_argument("--file", help="file text chứa id/slug/link (với --source manual)")
     ap.add_argument("--group", action="append", default=[], help="id/slug/link thêm tay")
-    ap.add_argument("--profile", default=str(config.ROOT / ".fb-browser-profile"))
+    ap.add_argument("--profile", default=str(config.BROWSER_PROFILE_DIR), help="thư mục Chromium persistent profile")
     ap.add_argument("--max-scroll", type=int, default=40, help="số lần cuộn trang (mặc định 40)")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument(

@@ -1,0 +1,164 @@
+
+--- Facebook discover started: 2026-12-29T11:33:16.564772 ---
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "D:\var\face-scan\fbscan\discover.py", line 491, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\var\face-scan\fbscan\discover.py", line 459, in main
+    items = discover_with_playwright(
+        user_data_dir=Path(args.profile),
+    ...<2 lines>...
+        max_scroll=args.max_scroll,
+    )
+  File "D:\var\face-scan\fbscan\discover.py", line 290, in discover_with_playwright
+    ctx = pw.chromium.launch_persistent_context(
+        user_data_dir=str(user_data_dir),
+    ...<3 lines>...
+        args=["--disable-blink-features=AutomationControlled"],
+    )
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\sync_api\_generated.py", line 4502, in launch_persistent_context
+    self._sync(
+    ~~~~~~~~~~^
+        self._impl_obj.launch_persistent_context(
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<52 lines>...
+        )
+        ^
+    )
+    ^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\_sync_base.py", line 125, in _sync
+    return task.result()
+           ~~~~~~~~~~~^^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\channel_owner.py", line 394, in finish
+    raise e from None
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\channel_owner.py", line 353, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\utils\zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\browser_type.py", line 332, in launch_persistent_context
+    result = await self._channel.launchPersistentContext(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+    )
+    ^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\channel_owner.py", line 410, in _mapped
+    return mapper(await awaitable)
+                  ^^^^^^^^^^^^^^^
+playwright._impl._errors.Error: BrowserType.launch_persistent_context: Executable doesn't exist at C:\Users\Viet\AppData\Local\ms-playwright\chromium-1260\chrome-win64\chrome.exe
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+
+--- Facebook discover started: 2026-12-29T11:33:24.346418 ---
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "D:\var\face-scan\fbscan\discover.py", line 491, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\var\face-scan\fbscan\discover.py", line 459, in main
+    items = discover_with_playwright(
+        user_data_dir=Path(args.profile),
+    ...<2 lines>...
+        max_scroll=args.max_scroll,
+    )
+  File "D:\var\face-scan\fbscan\discover.py", line 290, in discover_with_playwright
+    ctx = pw.chromium.launch_persistent_context(
+        user_data_dir=str(user_data_dir),
+    ...<3 lines>...
+        args=["--disable-blink-features=AutomationControlled"],
+    )
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\sync_api\_generated.py", line 4502, in launch_persistent_context
+    self._sync(
+    ~~~~~~~~~~^
+        self._impl_obj.launch_persistent_context(
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<52 lines>...
+        )
+        ^
+    )
+    ^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\_sync_base.py", line 125, in _sync
+    return task.result()
+           ~~~~~~~~~~~^^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\channel_owner.py", line 394, in finish
+    raise e from None
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\channel_owner.py", line 353, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\utils\zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\browser_type.py", line 332, in launch_persistent_context
+    result = await self._channel.launchPersistentContext(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+    )
+    ^
+  File "D:\var\face-scan\.venv\Lib\site-packages\playwright\_impl\channel_owner.py", line 410, in _mapped
+    return mapper(await awaitable)
+                  ^^^^^^^^^^^^^^^
+playwright._impl._errors.Error: BrowserType.launch_persistent_context: Executable doesn't exist at C:\Users\Viet\AppData\Local\ms-playwright\chromium-1260\chrome-win64\chrome.exe
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+
+--- Facebook discover started: 2026-12-29T11:48:10.782789 ---
+  scroll 1/80: 23 group (+23), height=900
+  scroll 2/80: 23 group (+0), height=900
+  scroll 3/80: 23 group (+0), height=900
+  scroll 4/80: 23 group (+0), height=1908
+Đã lưu 23 group vào scan_groups.
+
+--- Facebook discover started: 2026-12-29T11:48:50.835249 ---
+
+==============================================================
+CẦN ĐĂNG NHẬP FACEBOOK (có hỗ trợ 2 lớp xác thực)
+  1. Trong cửa sổ Chromium vừa mở: nhập mật khẩu, rồi mã 2FA.
+  2. Nếu FB hỏi 'Thiết bị lạ' / gửi mã về điện thoại -> xác nhận luôn.
+  3. Khi đã vào được News Feed / trang group, tool tự tiếp tục.
+     (Nếu bị kẹt ở trang 2FA quá lâu, tool vẫn thử lại tự động.)
+  Chờ tối đa 20 phút — Ctrl+C để hủy.
+==============================================================
+
+  X: hết thời gian chờ đăng nhập.
+
+X: Chưa đăng nhập xong. Chạy lại lệnh sau khi đăng nhập thành công,
+hoặc thêm group thủ công: python -m fbscan.discover --source manual --group <id|slug>
+
+--- Facebook discover started: 2026-12-29T11:49:04.473394 ---
+  scroll 1/80: 23 group (+23), height=1908
+  scroll 2/80: 27 group (+0), height=2624
+  scroll 3/80: 27 group (+0), height=2624
+  scroll 4/80: 27 group (+0), height=2624
+Đã lưu 27 group vào scan_groups.
+
+--- Facebook discover started: 2026-12-29T14:25:55.604576 ---
+  ! chưa thấy link group nào sau 30s, vẫn thử cuộn...
+  scroll 1/80: 23 group (+23), height=1908
+  scroll 2/80: 27 group (+0), height=2624
+  scroll 3/80: 27 group (+0), height=2624
+  scroll 4/80: 27 group (+0), height=2624
+Đã lưu 27 group vào scan_groups.
+
+--- Facebook discover started: 2026-12-30T16:28:56.875894 ---
+  OK: đã đồng bộ 10 cookie vào facebook_cookies.json
+  scroll 1/80: 23 group (+23), height=1908
+  scroll 2/80: 27 group (+0), height=2624
+  scroll 3/80: 27 group (+0), height=2624
+  scroll 4/80: 27 group (+0), height=2624
+Đã lưu 27 group vào scan_groups.

@@ -31,10 +31,21 @@ def make_context(*, quiet: bool = True) -> fgs.FacebookContext:
 def resolve_group(ctx, ref: str) -> fgs.Group:
     """ref có thể là group id (toàn chữ số) hoặc slug/groupname."""
     ref = ref.strip().strip("/")
-    if ref.isdigit():
-        return fgs.Group.from_group_id(ctx, group_id=ref)
-    if "/groups/" in ref:  # link đầy đủ
-        ref = ref.split("/groups/")[-1].split("?")[0].strip("/")
+    try:
         if ref.isdigit():
             return fgs.Group.from_group_id(ctx, group_id=ref)
-    return fgs.Group.from_groupname(ctx, groupname=ref)
+        if "/groups/" in ref:  # link đầy đủ
+            ref = ref.split("/groups/")[-1].split("?")[0].strip("/")
+            if ref.isdigit():
+                return fgs.Group.from_group_id(ctx, group_id=ref)
+        return fgs.Group.from_groupname(ctx, groupname=ref)
+    except TypeError as exc:
+        # facebook-gql-scraper hiện có thể trả None khi Facebook trả HTML/
+        # payload không phải JSONL.  Đổi lỗi khó hiểu của thư viện thành lỗi
+        # có hướng xử lý, để worker đánh dấu request và tiếp tục request sau.
+        if "NoneType" in str(exc) and "subscriptable" in str(exc):
+            raise RuntimeError(
+                "Facebook trả phản hồi GraphQL rỗng/không hợp lệ khi đọc group "
+                f"'{ref}'. Hãy đăng nhập lại/export facebook_cookies.json và thử lại."
+            ) from exc
+        raise

@@ -266,6 +266,12 @@ def insert_browser_post(
                 posted_at   = COALESCE(posted_at, %s),
                 author_name = COALESCE(author_name, %s),
                 source_name = COALESCE(source_name, %s),
+                like_count  = COALESCE(%s, like_count),
+                comment_count = COALESCE(%s, comment_count),
+                share_count = COALESCE(%s, share_count),
+                title       = CASE
+                    WHEN %s::text IS NOT NULL AND (title IS NULL OR title LIKE 'Bài đăng %%')
+                    THEN %s ELSE title END,
                 updated_at  = now()
             WHERE id=%s
             """,
@@ -275,6 +281,11 @@ def insert_browser_post(
                 post.get("posted_at"),
                 post.get("author_name"),
                 post.get("source_name"),
+                post.get("like_count"),
+                post.get("comment_count"),
+                post.get("share_count"),
+                post.get("title"),
+                post.get("title"),
                 existing["id"],
             ),
         )
@@ -285,8 +296,8 @@ def insert_browser_post(
         INSERT INTO scan_posts (
             fb_post_id, group_id, keyword_id, source_type, source_fb_id, source_name,
             source_url, source_path, author_name, title, content, permalink, posted_at,
-            has_media, fetched_by, scraped_at, updated_at
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), now())
+            like_count, comment_count, share_count, has_media, fetched_by, scraped_at, updated_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), now())
         RETURNING id
         """,
         (
@@ -303,6 +314,9 @@ def insert_browser_post(
             post.get("content"),
             post.get("permalink"),
             post.get("posted_at"),
+            post.get("like_count") or 0,
+            post.get("comment_count") or 0,
+            post.get("share_count") or 0,
             bool(post.get("has_media")),
             post.get("fetched_by") or "browser",
         ),
@@ -441,6 +455,7 @@ def create_request(
     conn: psycopg.Connection,
     group_id: Optional[int],
     *,
+    page_ref: Optional[str] = None,
     keyword_id: Optional[int] = None,
     max_posts: int = 0,
     days: int = 0,
@@ -461,14 +476,15 @@ def create_request(
     return conn.execute(
         """
         INSERT INTO scan_requests
-            (group_id, keyword_id, max_posts, days, date_from, date_to, reset_cursor,
+            (group_id, page_ref, keyword_id, max_posts, days, date_from, date_to, reset_cursor,
              download_media, search_all, keyword_match, sort, exclusions, excluded_terms,
              exclude_sources, scope_key, requested_by, note)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING *
         """,
         (
             group_id,
+            page_ref,
             keyword_id,
             max_posts,
             days,

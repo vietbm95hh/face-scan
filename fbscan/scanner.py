@@ -11,7 +11,7 @@ from typing import Callable, Iterable, Optional
 
 import facebook_gql_scraper as fgs
 
-from . import config, db, media, normalize
+from . import config, db, dtrange, media, normalize
 
 
 @dataclass
@@ -43,6 +43,7 @@ def scan_group(
     trigger: str = "cli",
     max_posts: Optional[int] = None,
     max_age_days: Optional[int] = None,
+    date_range: Optional[dtrange.DateRange] = None,
     reset_cursor: bool = False,
     download_media: Optional[bool] = None,
 ) -> ScanResult:
@@ -51,7 +52,13 @@ def scan_group(
     max_age_days = config.MAX_AGE_DAYS if max_age_days is None else max_age_days
     download_media = config.DOWNLOAD_MEDIA if download_media is None else download_media
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days) if max_age_days > 0 else None
+    cutoff = (
+        date_range.start
+        if date_range and not date_range.empty
+        else datetime.now(timezone.utc) - timedelta(days=max_age_days)
+        if max_age_days > 0
+        else None
+    )
 
     # ---- metadata group -> DB
     with db.get_conn() as conn:
@@ -109,8 +116,14 @@ def scan_group(
                     break
 
                 row = normalize.to_row(post)
+                if date_range and date_range.end and row["posted_at"] and row["posted_at"] >= date_range.end:
+                    continue
                 if cutoff and row["posted_at"] and row["posted_at"] < cutoff:
-                    stopped_reason = f"bài cũ hơn {max_age_days} ngày"
+                    stopped_reason = (
+                        f"bài cũ hơn {date_range.describe()}"
+                        if date_range and not date_range.empty
+                        else f"bài cũ hơn {max_age_days} ngày"
+                    )
                     break
 
                 post_id, is_new = db.upsert_post(conn, gid, row)

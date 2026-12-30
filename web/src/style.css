@@ -208,6 +208,18 @@ table.grid tr:hover td { background: rgba(255, 255, 255, 0.02); }
 
 .empty { padding: 40px; text-align: center; color: var(--text-dim); }
 
+/* ------------------------------------------------ Facebook auth */
+.facebook-auth {
+  margin: 14px 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(91, 140, 255, 0.06);
+}
+.facebook-auth-title { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.facebook-auth-message { margin: 5px 0 9px; color: var(--text-dim); font-size: 11px; line-height: 1.35; }
+.facebook-auth-button { width: 100%; }
+
 /* ------------------------------------------------ stats */
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .stat { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }

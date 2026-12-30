@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, onUnmounted, computed, ref } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import { useGroupsStore } from './stores/groups'
 import { useUiStore } from './stores/ui'
@@ -8,6 +8,9 @@ import { api } from './api'
 const groups = useGroupsStore()
 const ui = useUiStore()
 const queue = ref({ queued: 0, running: 0 })
+const facebook = ref({ status: 'unknown', message: 'Đang kiểm tra phiên Facebook...' })
+const facebookBusy = computed(() => facebook.value.status === 'running')
+let facebookTimer = null
 
 const links = [
   { to: '/posts', icon: '📝', label: 'Bài viết' },
@@ -27,11 +30,38 @@ async function refreshQueue() {
   }
 }
 
+async function refreshFacebook() {
+  try {
+    facebook.value = await api.facebookStatus()
+  } catch (e) {
+    facebook.value = { status: 'error', message: e.message }
+  }
+}
+
+async function loginFacebook() {
+  try {
+    facebook.value = await api.facebookDiscover({ max_scroll: 80, login_timeout: 1200 })
+    ui.toast('Đã mở cửa sổ Facebook. Hãy đăng nhập/2FA nếu được hỏi.', 'ok')
+  } catch (e) {
+    ui.toast(e.message, 'error')
+    await refreshFacebook()
+  }
+}
+
 onMounted(async () => {
   groups.checkHealth()
   groups.fetchGroups()
   refreshQueue()
+  refreshFacebook()
   setInterval(refreshQueue, 30000)
+  facebookTimer = setInterval(async () => {
+    await refreshFacebook()
+    if (facebook.value.status === 'ready') groups.fetchGroups(true)
+  }, 3000)
+})
+
+onUnmounted(() => {
+  if (facebookTimer) clearInterval(facebookTimer)
 })
 </script>
 
@@ -52,6 +82,16 @@ onMounted(async () => {
           >{{ queue.queued + queue.running }}</span
         >
       </RouterLink>
+      <div class="facebook-auth">
+        <div class="facebook-auth-title">
+          <span class="dot" :class="facebook.status === 'ready' || facebook.status === 'profile_exists' ? 'ok' : facebook.status === 'error' ? 'bad' : ''"></span>
+          <span>Facebook</span>
+        </div>
+        <div class="facebook-auth-message">{{ facebook.message }}</div>
+        <button class="btn primary sm facebook-auth-button" :disabled="facebookBusy" @click="loginFacebook">
+          {{ facebookBusy ? 'Đang chờ đăng nhập…' : 'Đăng nhập & đồng bộ nhóm' }}
+        </button>
+      </div>
       <div class="sidebar-foot">
         <div>
           <span class="dot" :class="healthy ? 'ok' : 'bad'"></span>

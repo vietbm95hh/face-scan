@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import mimetypes
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -33,6 +34,73 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+# ---------------------------------------------------------- Facebook browser session
+_facebook_job: Optional[subprocess.Popen] = None
+
+
+def _facebook_job_status() -> dict:
+    global _facebook_job
+    if _facebook_job is not None:
+        code = _facebook_job.poll()
+        if code is None:
+            return {"status": "running", "message": "Đang mở Facebook và đồng bộ nhóm..."}
+        _facebook_job = None
+        if code == 0:
+            return {"status": "ready", "message": "Đã đăng nhập và đồng bộ nhóm."}
+        return {
+            "status": "error",
+            "message": (
+                "Không hoàn tất được đăng nhập/đồng bộ Facebook. "
+                f"Xem log: {config.FACEBOOK_LOGIN_LOG.name}"
+            ),
+            "exit_code": code,
+        }
+
+    if config.BROWSER_PROFILE_DIR.exists():
+        return {
+            "status": "profile_exists",
+            "message": "Đã có browser profile; bấm lại để kiểm tra phiên Facebook.",
+        }
+    return {"status": "logged_out", "message": "Chưa có phiên Facebook trên trình duyệt."}
+
+
+class FacebookDiscoverIn(BaseModel):
+    max_scroll: int = Field(80, ge=1, le=500)
+    login_timeout: int = Field(1200, ge=30, le=3600)
+
+
+def _start_facebook_discover(body: FacebookDiscoverIn) -> dict:
+    global _facebook_job
+    current = _facebook_job_status()
+    if _facebook_job is not None:
+        return current
+
+    config.BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    command = [
+        sys.executable,
+        "-m",
+        "fbscan.discover",
+        "--source",
+        "playwright",
+        "--profile",
+        str(config.BROWSER_PROFILE_DIR),
+        "--max-scroll",
+        str(body.max_scroll),
+        "--login-timeout",
+        str(body.login_timeout),
+    ]
+    with config.FACEBOOK_LOGIN_LOG.open("a", encoding="utf-8") as log:
+        log.write(f"\n--- Facebook discover started: {_dt.datetime.now().isoformat()} ---\n")
+        _facebook_job = subprocess.Popen(
+            command,
+            cwd=str(config.ROOT),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+    return {"status": "running", "message": "Đã mở cửa sổ Facebook. Hãy đăng nhập/2FA nếu được hỏi."}
 
 
 @app.exception_handler(psycopg.OperationalError)
@@ -204,6 +272,12 @@ class ScanRequestIn(DateFilterIn):
         max_length=200,
         description="Bỏ qua bài từ Page/trang cá nhân có source_fb_id này (vd 'shopdienmay').",
     )
+
+
+class QuickScanIn(BaseModel):
+    preset: Literal["10m", "1h", "6h", "24h"] = "1h"
+    max_posts: int = Field(0, ge=0, le=5000)
+    download_media: bool = True
     note: Optional[str] = Field(None, max_length=200)
     requested_by: str = Field("api", max_length=60)
 
@@ -344,6 +418,20 @@ def health() -> dict:
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"DB không sẵn sàng: {exc}") from exc
     return {"ok": True, "version": __version__, "db": row["v"], "server_time": row["t"]}
+
+
+@app.get("/api/facebook/status", tags=["facebook"])
+def facebook_status() -> dict:
+    """Trạng thái phiên Chromium và job đăng nhập/đồng bộ group."""
+    return _facebook_job_status()
+
+
+@app.post("/api/facebook/discover", tags=["facebook"])
+def facebook_discover(body: FacebookDiscoverIn = FacebookDiscoverIn()) -> dict:
+    """Mở Chromium persistent profile để đăng nhập Facebook và lấy group đã tham gia."""
+    if _facebook_job is not None and _facebook_job.poll() is None:
+        return _facebook_job_status()
+    return _start_facebook_discover(body)
 
 
 @app.get("/api/groups", tags=["groups"])
@@ -815,9 +903,66 @@ def create_scan_request(body: ScanRequestIn) -> dict:
         "range": rng.describe(),
         "hint": (
             "Chạy: python scripts/run_scan.py --pending  (hoặc để worker --watch tự nhận). "
-            "Lưu ý: quét feed của group không đi lùi tới bài cũ, chỉ quét được bài "
-            "Facebook còn trả về — muốn đối chiếu hãy dùng /api/search/preview + /api/search/review."
+            "Request group sẽ đọc trực tiếp feed của group, áp dụng khoảng thời gian, giới hạn bài "
+            "và cursor đã chọn."
         ),
+    }
+
+
+@app.post("/api/scan/quick", status_code=201, tags=["scan"])
+def create_quick_scan(body: QuickScanIn) -> dict:
+    """Xáº¿p quÃ©t nhanh táº¥t cáº£ group active vÃ  Page Ä‘ang cÃ³ cursor theo dÃµi."""
+    hours = {"10m": 10 / 60, "1h": 1, "6h": 6, "24h": 24}
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours[body.preset])
+    with db.get_conn() as conn:
+        groups = conn.execute(
+            "SELECT id, name FROM scan_groups WHERE is_active ORDER BY name"
+        ).fetchall()
+        pages = conn.execute(
+            "SELECT source_key, page_url, page_name FROM scan_page_cursors "
+            "ORDER BY page_name NULLS LAST, source_key"
+        ).fetchall()
+        requests = []
+        for group in groups:
+            requests.append(
+                db.create_request(
+                    conn,
+                    group["id"],
+                    max_posts=body.max_posts,
+                    date_from=start,
+                    date_to=end,
+                    reset_cursor=True,
+                    download_media=body.download_media,
+                    scope_key=f"quick:group:{group['id']}",
+                    requested_by="quick-ui",
+                    note=f"quick scan {body.preset}",
+                )
+            )
+        for page in pages:
+            requests.append(
+                db.create_request(
+                    conn,
+                    None,
+                    page_ref=page["page_url"] or page["source_key"],
+                    max_posts=body.max_posts,
+                    date_from=start,
+                    date_to=end,
+                    download_media=body.download_media,
+                    search_all=True,
+                    scope_key=f"quick:page:{page['source_key']}",
+                    requested_by="quick-ui",
+                    note=f"quick scan {body.preset}",
+                )
+            )
+    return {
+        "preset": body.preset,
+        "groups": len(groups),
+        "pages": len(pages),
+        "requests": len(requests),
+        "request_ids": [r["id"] for r in requests],
+        "range": dtrange.DateRange(start=start, end=end).describe(),
+        "hint": "Cháº¡y worker: python scripts/run_scan.py --pending --watch 60",
     }
 
 

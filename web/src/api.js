@@ -48,6 +48,8 @@ async function request(method, path, { params, body } = {}) {
 
 export const api = {
   health: () => request('GET', '/api/health'),
+  facebookStatus: () => request('GET', '/api/facebook/status'),
+  facebookDiscover: (body = {}) => request('POST', '/api/facebook/discover', { body }),
 
   groups: () => request('GET', '/api/groups'),
   group: (id) => request('GET', `/api/groups/${id}`),
@@ -67,6 +69,7 @@ export const api = {
   scanRequests: (params) => request('GET', '/api/scan', { params }),
   scanStatus: () => request('GET', '/api/scan/status'),
   createScan: (body) => request('POST', '/api/scan', { body }),
+  quickScan: (body) => request('POST', '/api/scan/quick', { body }),
   cancelScan: (id) => request('DELETE', `/api/scan/${id}`),
 
   // Đối chiếu với Facebook (ô tìm kiếm)

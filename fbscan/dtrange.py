@@ -46,6 +46,13 @@ class DateRange:
             return dt.strftime("%Y-%m-%d")
 
         if self.start and self.end:
+            if self.end - self.start < timedelta(days=1):
+                start_local = self.start.astimezone(VN_TZ) if self.start.tzinfo else self.start
+                end_local = self.end.astimezone(VN_TZ) if self.end.tzinfo else self.end
+                return (
+                    f"{start_local.strftime('%Y-%m-%d %H:%M')}"
+                    f" → {end_local.strftime('%Y-%m-%d %H:%M')}"
+                )
             end_day = day(self.end - timedelta(days=1))
             if day(self.start) == end_day:
                 return day(self.start)

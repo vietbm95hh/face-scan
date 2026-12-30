@@ -9,7 +9,6 @@ const groups = useGroupsStore()
 const ui = useUiStore()
 
 const form = reactive({
-  group_id: '',
   keyword: '',
   timeMode: 'days', // days | today | year | range
   days: 7,
@@ -18,12 +17,12 @@ const form = reactive({
   from_date: '',
   to_date: '',
   max_posts: 0,
-  reset_cursor: true,
   download_media: true,
   search_all: true,
   keyword_match: 'strict',
   note: '',
 })
+const quickPreset = ref('1h')
 
 /** Tham số thời gian gửi lên API tuỳ chế độ đã chọn. */
 function timeParams() {
@@ -100,62 +99,21 @@ async function refreshLive() {
   }
 }
 
-async function submit() {
-  if (!form.group_id) {
-    ui.toast('Chọn nhóm cần quét', 'warn')
-    return
-  }
+async function submitQuick() {
   submitting.value = true
   try {
-    const r = await api.createScan({
-      group_id: Number(form.group_id),
-      ...timeParams(),
+    const r = await api.quickScan({
+      preset: quickPreset.value,
       max_posts: Number(form.max_posts) || 0,
-      reset_cursor: form.reset_cursor,
       download_media: form.download_media,
-      note: form.note || undefined,
-      requested_by: 'web-ui',
     })
-    ui.toast(`Đã xếp hàng yêu cầu #${r.id} cho "${r.group_name}"`, 'ok')
-    form.note = ''
+    ui.toast(`Đã xếp ${r.requests} yêu cầu: ${r.groups} group + ${r.pages} Page (${r.range})`, 'ok')
     await refreshLive()
   } catch (e) {
     ui.toast(e.message, 'error')
   } finally {
     submitting.value = false
   }
-}
-
-async function submitAllActive() {
-  const list = groups.groups.filter((g) => g.is_active)
-  if (!list.length) {
-    ui.toast('Không có nhóm nào đang bật', 'warn')
-    return
-  }
-  const ok = await ui.confirm({
-    title: `Quét ${list.length} nhóm đang bật?`,
-    message: `Sẽ tạo ${list.length} yêu cầu quét (${form.days || 'mặc định'} ngày gần nhất). Worker sẽ chạy lần lượt.`,
-    okText: 'Đặt yêu cầu',
-  })
-  if (!ok) return
-  let done = 0
-  for (const g of list) {
-    try {
-      await api.createScan({
-        group_id: g.id,
-        ...timeParams(),
-        max_posts: Number(form.max_posts) || 0,
-        reset_cursor: form.reset_cursor,
-        download_media: form.download_media,
-        requested_by: 'web-ui',
-      })
-      done++
-    } catch (e) {
-      ui.toast(`${g.name}: ${e.message}`, 'error')
-    }
-  }
-  ui.toast(`Đã đặt ${done}/${list.length} yêu cầu quét`, done ? 'ok' : 'error')
-  await refreshLive()
 }
 
 async function submitKeyword() {
@@ -243,72 +201,72 @@ onUnmounted(() => clearInterval(timer))
     <div class="posts-layout">
       <div>
         <div class="card" style="margin-bottom: 16px">
-          <h2 style="margin-bottom: 12px">Đặt yêu cầu quét</h2>
+          <h2 style="margin-bottom: 12px">Quét nhanh group + Page</h2>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px">
-            <label class="field" style="grid-column: span 2">
-              <span>Nhóm</span>
-              <select v-model="form.group_id" class="select">
-                <option value="">— chọn nhóm —</option>
-                <option v-for="g in groups.groups" :key="g.id" :value="g.id">
-                  {{ g.is_active ? '' : '[tắt] ' }}{{ g.name }}
-                </option>
-              </select>
-            </label>
             <label class="field">
-              <span>Lọc thời gian</span>
-              <select v-model="form.timeMode" class="select">
-                <option value="days">N ngày gần nhất</option>
-                <option value="today">Chỉ hôm nay</option>
-                <option value="year">Theo năm</option>
-                <option value="range">Theo ngày</option>
+              <span>Quét các bài trong</span>
+              <select v-model="quickPreset" class="select">
+                <option value="10m">10 phút trước</option>
+                <option value="1h">1 giờ trước</option>
+                <option value="6h">6 giờ trước</option>
+                <option value="24h">24 giờ trước</option>
               </select>
             </label>
-            <label v-if="form.timeMode === 'days'" class="field">
-              <span>Số ngày gần nhất (0 = mặc định)</span>
-              <input v-model.number="form.days" type="number" min="0" max="365" class="input" />
-            </label>
-            <template v-else-if="form.timeMode === 'year'">
-              <label class="field">
-                <span>Từ năm</span>
-                <input v-model.number="form.from_year" type="number" min="2004" max="2100" class="input" />
-              </label>
-              <label class="field">
-                <span>Đến năm (trống = cùng năm)</span>
-                <input v-model.number="form.to_year" type="number" min="2004" max="2100" class="input" placeholder="—" />
-              </label>
-            </template>
-            <template v-else>
-              <label class="field">
-                <span>Từ ngày</span>
-                <input v-model="form.from_date" type="date" class="input" />
-              </label>
-              <label class="field">
-                <span>Đến ngày</span>
-                <input v-model="form.to_date" type="date" class="input" />
-              </label>
-            </template>
             <label class="field">
               <span>Tối đa bài (0 = không giới hạn)</span>
               <input v-model.number="form.max_posts" type="number" min="0" max="5000" class="input" />
             </label>
           </div>
           <div style="display: flex; gap: 18px; margin-top: 12px; flex-wrap: wrap">
-            <label class="switch"><input v-model="form.reset_cursor" type="checkbox" /> Quét lại từ đầu (reset cursor)</label>
             <label class="switch"><input v-model="form.download_media" type="checkbox" /> Tải ảnh</label>
           </div>
-          <label class="field" style="margin-top: 12px">
-            <span>Ghi chú</span>
-            <input v-model="form.note" class="input" placeholder="VD: quét sau đợt tuyển dụng, chạy tay…" />
-          </label>
           <div style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap">
-            <button class="btn primary" :disabled="submitting || !form.group_id" @click="submit">
-              {{ submitting ? 'Đang gửi…' : 'Đặt yêu cầu quét' }}
+            <button class="btn primary" :disabled="submitting" @click="submitQuick">
+              {{ submitting ? 'Đang xếp hàng…' : 'Quét' }}
             </button>
-            <button class="btn" :disabled="submitting" @click="submitAllActive">Quét tất cả nhóm đang bật</button>
           </div>
 
           <div style="border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px">
             <h3 style="margin-bottom: 10px">Hoặc quét theo từ khóa (ô tìm kiếm Facebook)</h3>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 10px">
+              <label class="field">
+                <span>Lọc thời gian</span>
+                <select v-model="form.timeMode" class="select">
+                  <option value="days">N ngày gần nhất</option>
+                  <option value="today">Chỉ hôm nay</option>
+                  <option value="year">Theo năm</option>
+                  <option value="range">Theo ngày</option>
+                </select>
+              </label>
+              <label v-if="form.timeMode === 'days'" class="field">
+                <span>Số ngày gần nhất (0 = mặc định)</span>
+                <input v-model.number="form.days" type="number" min="0" max="365" class="input" />
+              </label>
+              <template v-else-if="form.timeMode === 'year'">
+                <label class="field">
+                  <span>Từ năm</span>
+                  <input v-model.number="form.from_year" type="number" min="2004" max="2100" class="input" />
+                </label>
+                <label class="field">
+                  <span>Đến năm (trống = cùng năm)</span>
+                  <input v-model.number="form.to_year" type="number" min="2004" max="2100" class="input" placeholder="—" />
+                </label>
+              </template>
+              <template v-else>
+                <label class="field">
+                  <span>Từ ngày</span>
+                  <input v-model="form.from_date" type="date" class="input" />
+                </label>
+                <label class="field">
+                  <span>Đến ngày</span>
+                  <input v-model="form.to_date" type="date" class="input" />
+                </label>
+              </template>
+              <label class="field">
+                <span>Tối đa bài</span>
+                <input v-model.number="form.max_posts" type="number" min="0" max="5000" class="input" />
+              </label>
+            </div>
             <label class="field">
               <span>Từ khóa</span>
               <input
@@ -338,11 +296,6 @@ onUnmounted(() => clearInterval(timer))
             </div>
            
           </div>
-          <div v-if="form.timeMode !== 'days'" style="margin-top: 10px; font-size: 12px; color: var(--warn)">
-            ⚠ Lọc theo năm/ngày chỉ áp dụng cho <strong>quét từ khóa</strong> (ô tìm kiếm Facebook). Quét feed
-            của nhóm chỉ đi từ bài mới về cũ nên không tới được bài cũ.
-          </div>
-          
         </div>
 
         <div class="card">
@@ -378,6 +331,9 @@ onUnmounted(() => clearInterval(timer))
                     <template v-if="r.keyword_id">
                       <span class="tag" style="margin-right: 4px">từ khóa</span>{{ r.keyword }}
                       <span v-if="r.search_all" class="tag ok" style="margin-left: 4px" title="Lấy cả bài Page / trang cá nhân">mọi nguồn</span>
+                    </template>
+                    <template v-else-if="r.page_ref">
+                      <span class="tag ok" style="margin-right: 4px">Page</span>{{ r.page_ref }}
                     </template>
                     <template v-else>{{ r.group_name }}</template>
                   </td>

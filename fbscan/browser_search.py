@@ -48,6 +48,9 @@ class BrowserHit:
     posted_at: Optional[datetime]
     has_media: bool = False
     engine: str = "browser-html"  # browser-html | browser-dom
+    like_count: Optional[int] = None
+    comment_count: Optional[int] = None
+    share_count: Optional[int] = None
 
     def brief(self) -> dict:
         return {
@@ -416,6 +419,24 @@ _JS_DOM = r"""
         return m ? m[1] : null;
       })
       .filter(Boolean);
+    const labels = [...root.querySelectorAll('[aria-label]')]
+      .map(e => (e.getAttribute('aria-label') || '').trim());
+    const compactCount = (raw) => {
+      const value = String(raw || '').replace(/\./g, '').replace(',', '.');
+      const suffix = value.slice(-1).toUpperCase();
+      const number = parseFloat(suffix.match(/[KMB]/) ? value.slice(0, -1) : value);
+      if (!Number.isFinite(number)) return null;
+      return Math.round(number * (suffix === 'K' ? 1000 : suffix === 'M' ? 1000000 : suffix === 'B' ? 1000000000 : 1));
+    };
+    const reactionCounts = labels
+      .filter(a => /^(?:Thích|Like|Yêu thích|Love)\s*:/i.test(a))
+      .map(a => a.match(/:\s*([\d.,]+(?:[KMB])?)/i))
+      .map(m => m ? compactCount(m[1]) : null)
+      .filter(n => n !== null);
+    const commentLabel = labels.find(a => /(?:Bình luận về bài viết|comments? on this post)/i.test(a));
+    const commentMatch = commentLabel && commentLabel.match(/([\d.,]+)\s*(?:bình luận|comments?)/i);
+    const shareLabel = labels.find(a => /(?:Chia sẻ bài viết|shares? of this post)/i.test(a));
+    const shareMatch = shareLabel && shareLabel.match(/([\d.,]+)\s*(?:lượt chia sẻ|shares?)/i);
     out.push({
       index: out.length,
       text,
@@ -423,6 +444,9 @@ _JS_DOM = r"""
       author: authorEl ? (authorEl.innerText || '').trim() : '',
       time: timeEl ? (timeEl.innerText || '').trim().slice(0, 80) : '',
       hasMedia: !!root.querySelector('img[src*="scontent"], video'),
+      likeCount: reactionCounts.length ? reactionCounts.reduce((a, b) => a + b, 0) : null,
+      commentCount: commentMatch ? compactCount(commentMatch[1]) : null,
+      shareCount: shareMatch ? compactCount(shareMatch[1]) : null,
     });
   }
   return out;
@@ -453,6 +477,9 @@ def _dom_hits(items: list[dict], now: datetime, seen: set[str]) -> list[BrowserH
                 posted_at=parse_date_text(item.get("time") or "", now),
                 has_media=bool(item.get("hasMedia")),
                 engine="browser-dom",
+                like_count=item.get("likeCount"),
+                comment_count=item.get("commentCount"),
+                share_count=item.get("shareCount"),
             )
         )
     return hits
@@ -472,7 +499,10 @@ def _fill_from_dom(hits: list[BrowserHit], items: list[dict]) -> None:
 
     # Mỗi bài đích: tên nguồn + (tùy chọn) thời gian, khớp với tác giả bài trên DOM.
     for idx, hit in enumerate(hits):
-        if hit.content:
+        if hit.content and all(
+            value is not None
+            for value in (hit.like_count, hit.comment_count, hit.share_count)
+        ):
             continue
         targets = {
             norm(x) for x in (hit.source_name, hit.author_name, hit.source_fb_id) if norm(x)
@@ -480,7 +510,12 @@ def _fill_from_dom(hits: list[BrowserHit], items: list[dict]) -> None:
         if not targets:
             continue
         for pos, item in enumerate(items):
-            if pos in used or not item.get("text"):
+            if pos in used or (
+                not item.get("text")
+                and item.get("likeCount") is None
+                and item.get("commentCount") is None
+                and item.get("shareCount") is None
+            ):
                 continue
             author = norm(item.get("author"))
             owners = {norm(x) for x in (item.get("ownerLinks") or [])}
@@ -489,6 +524,13 @@ def _fill_from_dom(hits: list[BrowserHit], items: list[dict]) -> None:
                 if text:
                     hit.content = text
                     used.add(pos)
+                if item.get("likeCount") is not None:
+                    hit.like_count = item["likeCount"]
+                if item.get("commentCount") is not None:
+                    hit.comment_count = item["commentCount"]
+                if item.get("shareCount") is not None:
+                    hit.share_count = item["shareCount"]
+                if text:
                     break
 
 
@@ -683,6 +725,35 @@ def page_slug(page: str) -> str:
     return s.split("/")[0]
 
 
+def group_url(group: str) -> str:
+    """Chuẩn hoá link/id/slug group -> URL feed group."""
+    from urllib.parse import unquote, urlparse
+
+    s = (group or "").strip()
+    if not s:
+        raise BrowserSearchError("Chưa có group cần quét.")
+    if s.startswith(("http://", "https://")):
+        u = urlparse(s)
+        if "facebook.com" not in (u.netloc or ""):
+            raise BrowserSearchError(f"Link group phải là facebook.com/groups/... (nhận '{group}')")
+        parts = [p for p in u.path.split("/") if p]
+        if len(parts) >= 2 and parts[0].lower() == "groups":
+            return f"https://www.facebook.com/groups/{unquote(parts[1])}"
+        raise BrowserSearchError(f"Link không phải group Facebook: {group}")
+    return f"https://www.facebook.com/groups/{s.strip('/')}"
+
+
+def group_slug(group: str) -> str:
+    from urllib.parse import unquote, urlparse
+
+    s = (group or "").strip()
+    if s.startswith(("http://", "https://")):
+        parts = [p for p in urlparse(s).path.split("/") if p]
+        if len(parts) >= 2 and parts[0].lower() == "groups":
+            return unquote(parts[1])
+    return s.strip("/").split("/")[-1]
+
+
 def _page_name(page) -> str:
     """Tên Page đang mở (dùng cho `source_name` và tiêu đề kết quả)."""
     for sel in ('[role="main"] h1', "h1"):
@@ -724,6 +795,7 @@ def crawl_page(
     scrolls: int = 30,
     max_posts: int = 0,
     headless: bool = True,
+    feed_kind: str = "page",
 ) -> BrowserCrawl:
     """Mở feed của một Page bằng Chromium, cuộn và trả các bài đã thấy.
 
@@ -743,8 +815,9 @@ def crawl_page(
         ) from exc
 
     res = BrowserCrawl()
-    url = page_url(page_ref)
-    slug = page_slug(page_ref)
+    is_group = feed_kind == "group"
+    url = group_url(page_ref) if is_group else page_url(page_ref)
+    slug = group_slug(page_ref) if is_group else page_slug(page_ref)
     cookies = _cookies()
     bodies: list[str] = []
     hits: list[BrowserHit] = []
@@ -800,7 +873,7 @@ def crawl_page(
 
             res.page_name = _page_name(page)
             hint = {
-                "source_type": "page",
+                "source_type": feed_kind,
                 "source_fb_id": slug,
                 "source_name": res.page_name or slug,
                 "source_url": url,
@@ -814,6 +887,10 @@ def crawl_page(
             # Bài mới nhất của Page thường được server-render thẳng trong HTML,
             # không nằm trong response GraphQL -> bóc HTML trước để không bỏ sót.
             hits.extend(_payload_hits([page.content()], seen, hint))
+            try:
+                _fill_from_dom(hits, page.evaluate(_JS_DOM))
+            except Exception:  # noqa: BLE001 - Facebook DOM cÃ³ thá»ƒ thay Ä‘á»•i
+                pass
 
             stopped = ""
             idle = 0
@@ -840,6 +917,10 @@ def crawl_page(
                 parsed_bodies = len(bodies)
                 added = _payload_hits(fresh, seen, hint)
                 hits.extend(added)
+                try:
+                    _fill_from_dom(hits, page.evaluate(_JS_DOM))
+                except Exception:  # noqa: BLE001
+                    pass
                 idle = 0 if (added or html_added) else idle + 1
 
                 if idle >= 3:
@@ -875,7 +956,7 @@ def crawl_page(
                     res.page_name = author
             if res.page_name:
                 for h in hits:
-                    if h.source_type == "page" and (not h.source_name or h.source_name == slug):
+                    if h.source_type == feed_kind and (not h.source_name or h.source_name == slug):
                         h.source_name = res.page_name
             res.hits = hits
             if not res.hits:
@@ -890,6 +971,11 @@ def crawl_page(
             browser.close()
 
     return res
+
+
+def crawl_group(group_ref: str, **kwargs) -> BrowserCrawl:
+    """Đọc feed group bằng browser, không phụ thuộc fb_dtsg/GraphQL trực tiếp."""
+    return crawl_page(group_ref, feed_kind="group", **kwargs)
 
 
 _INVISIBLE = re.compile("[\u00ad\u200b\u200c\u200d\u2060\ufeff]")
@@ -910,13 +996,21 @@ def _clean_name(name) -> Optional[str]:
     return cleaned or None
 
 
-def _make_title(content: Optional[str]) -> Optional[str]:
+def _make_title(
+    content: Optional[str], *, author_name: Optional[str] = None, has_media: bool = False
+) -> Optional[str]:
     """Tiêu đề ngắn = dòng đầu tiên có chữ của nội dung bài."""
     for line in (content or "").split("\n"):
         clean = line.strip(" \t-–—·|")
         if len(clean) >= 3:
             return clean[:160]
-    return None
+    if has_media:
+        return (
+            f"Bài đăng có ảnh/video của {author_name}"
+            if author_name
+            else "Bài đăng có ảnh/video"
+        )
+    return f"Bài đăng của {author_name}" if author_name else "Bài đăng Facebook"
 
 
 def post_row(hit: BrowserHit, *, keyword_id: Optional[int]) -> dict:
@@ -926,7 +1020,9 @@ def post_row(hit: BrowserHit, *, keyword_id: Optional[int]) -> dict:
         "source_path": hit.source_path,
         "permalink": hit.permalink,
         "content": hit.content,
-        "title": _make_title(hit.content),
+        "title": _make_title(
+            hit.content, author_name=hit.author_name, has_media=hit.has_media
+        ),
         "author_name": hit.author_name,
         "source_type": hit.source_type,
         "source_fb_id": hit.source_fb_id,
@@ -934,6 +1030,9 @@ def post_row(hit: BrowserHit, *, keyword_id: Optional[int]) -> dict:
         "source_url": hit.permalink,
         "posted_at": hit.posted_at,
         "has_media": hit.has_media,
+        "like_count": hit.like_count,
+        "comment_count": hit.comment_count,
+        "share_count": hit.share_count,
         "keyword_id": keyword_id,
         "fetched_by": f"browser:{hit.engine}",
     }
@@ -955,6 +1054,9 @@ __all__ = [
     "available",
     "crawl",
     "crawl_page",
+    "crawl_group",
+    "group_slug",
+    "group_url",
     "page_slug",
     "page_url",
     "parse_date_text",

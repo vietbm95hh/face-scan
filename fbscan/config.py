@@ -51,6 +51,8 @@ DATABASE_URL = (
 # --- Facebook -------------------------------------------------------------
 COOKIES_FILE = ROOT / _env("FB_COOKIES_FILE", "facebook_cookies.json")
 STATE_FILE = ROOT / "facebook_state.json"
+BROWSER_PROFILE_DIR = ROOT / ".fb-browser-profile"
+FACEBOOK_LOGIN_LOG = ROOT / "facebook_login.log"
 
 # Số request mỗi phút tối đa khi quét (0 = không giới hạn). Tránh FB checkpoint.
 REQUEST_DELAY_SEC = float(_env("REQUEST_DELAY_SEC", "1.0"))

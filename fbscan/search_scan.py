@@ -607,15 +607,19 @@ def _iter_hits(ctx, plan: Plan, res: CrawlResult, conn):
     # Bọc `_request_fn` để xem payload thô: nếu Facebook trả trang lỗi (`for (;;);{"error":
     # 1357004,...}`) thì thư viện coi như "không có dữ liệu" -> iterator rỗng. Không kiểm tra
     # thì mọi từ khóa đều báo 0 bài y như Facebook hết kết quả.
-    raw_request = it._request_fn
+    #
+    # `SearchEngine.search()` thường trả về PaginatedIterator, nhưng các adapter/test có
+    # thể trả về generator hoặc iterable khác. Chỉ bọc request khi iterator hỗ trợ hook này;
+    # generator không có `_request_fn` nhưng vẫn là kết quả hợp lệ để duyệt.
+    raw_request = getattr(it, "_request_fn", None)
+    if raw_request is not None:
+        def _request_checked(cursor):
+            raw = raw_request(cursor)
+            if _search_error(res, raw):
+                res.stopped_reason = res.errors[-1]
+            return raw
 
-    def _request_checked(cursor):
-        raw = raw_request(cursor)
-        if _search_error(res, raw):
-            res.stopped_reason = res.errors[-1]
-        return raw
-
-    it._request_fn = _request_checked
+        it._request_fn = _request_checked
     seen: set[str] = set()
     soft_skips = 0
 
